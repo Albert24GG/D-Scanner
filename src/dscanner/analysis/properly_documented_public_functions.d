@@ -213,13 +213,17 @@ extern(C++) class ProperlyDocumentedPublicFunctions(AST) : BaseAnalyzerDmd
 			if (tf)
 				foreach (idx, p; tf.parameterList)
 				{
+					// an unnamed parameter can only document a template parameter through its type
+					if (p.ident !is null)
+					{
+						const name = to!string(p.ident.toString());
+						if (!paramSection.empty &&
+							!canFind(paramSection[0].mapping.map!(a => a[0]).array, name) &&
+							!canFind(funcParams, name))
+								funcParams ~= name;
 
-					if (!paramSection.empty &&
-						!canFind(paramSection[0].mapping.map!(a => a[0]).array, to!string(p.ident.toString())) &&
-						!canFind(funcParams, to!string(p.ident.toString())))
-							funcParams ~= to!string(p.ident.toString());
-
-					lastSeenFun.params[to!string(p.ident.toString())] = true;
+						lastSeenFun.params[name] = true;
+					}
 
 					auto ti = p.type.isTypeIdentifier();
 					if (ti is null)
@@ -1148,6 +1152,21 @@ unittest
 }c.format(
 		(ProperlyDocumentedPublicFunctions!ASTCodegen).MISSING_RETURNS_MESSAGE
 	), sac);
+
+	assertAnalyzerWarnings(q{
+/// Does it.
+void unnamed(T)(T)
+{
+}
+
+/**
+ * Params:
+ *  value = the value
+ */
+void partlyNamed(T)(T value, int)
+{
+}
+}c, sac);
 }
 
 unittest
