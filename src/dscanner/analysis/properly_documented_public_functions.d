@@ -80,6 +80,15 @@ extern(C++) class ProperlyDocumentedPublicFunctions(AST) : BaseAnalyzerDmd
 		super.visit(t);
 	}
 
+	override void visit(AST.CallExp call)
+	{
+		const enforced = enforcedExceptionType!AST(call.e1);
+		if (enforced !is null)
+			thrown ~= enforced;
+
+		super.visit(call);
+	}
+
 	override void visit(AST.FuncDeclaration d)
 	{
 		nestedFunc++;
@@ -352,6 +361,22 @@ extern(C++) class ProperlyDocumentedPublicFunctions(AST) : BaseAnalyzerDmd
 		bool[string] params;
 	}
 	Function lastSeenFun;
+}
+
+/// Returns: the exception type thrown by an `enforce` callee, or `null` when `callee` is not `enforce`
+private string enforcedExceptionType(AST)(AST.Expression callee)
+{
+	auto identifier = callee.isIdentifierExp();
+	if (identifier !is null)
+		return identifier.ident.toString() == "enforce" ? "Exception" : null;
+
+	auto scopeExp = callee.isScopeExp();
+	auto instance = scopeExp is null ? null : scopeExp.sds.isTemplateInstance();
+	if (instance is null || instance.name.toString() != "enforce" || instance.tiargs is null
+		|| instance.tiargs.length == 0)
+		return null;
+
+	return to!string((*instance.tiargs)[0].toChars());
 }
 
 version(unittest)
@@ -1014,6 +1039,69 @@ void bar(){throw new Exception("bla");} /+
      ^^^ [warn]: %s +/
 }c.format(
 		(ProperlyDocumentedPublicFunctions!ASTCodegen).MISSING_THROW_MESSAGE.format("Exception")
+	), sac);
+}
+
+unittest
+{
+	StaticAnalysisConfig sac = disabledConfig;
+	sac.properly_documented_public_functions = Check.enabled;
+
+	assertAnalyzerWarnings(q{
+/++
+enforce
++/
+void bar() /+
+     ^^^ [warn]: %s +/
+{
+    enforce(condition);
+}
+
+/++
+enforce
++/
+void baz() /+
+     ^^^ [warn]: %s +/
+{
+    enforce!AssertError(condition);
+}
+
+/++
+enforce
++/
+void qux() /+
+     ^^^ [warn]: %s +/
+{
+    enforce!(AssertError)(condition);
+}
+
+/++
+enforce
++/
+void foo() /+
+     ^^^ [warn]: %s +/
+{
+    void bar()
+    {
+        enforce!AssertError(condition);
+    }
+    bar();
+}
+
+/++
+enforce
+
+Throws: Exception if...
++/
+void documented()
+{
+    enforce(condition);
+}
+}c.format(
+		(ProperlyDocumentedPublicFunctions!ASTCodegen).MISSING_THROW_MESSAGE.format("Exception"),
+		(ProperlyDocumentedPublicFunctions!ASTCodegen).MISSING_THROW_MESSAGE.format("AssertError"),
+		(ProperlyDocumentedPublicFunctions!ASTCodegen).MISSING_THROW_MESSAGE.format("AssertError"),
+		(ProperlyDocumentedPublicFunctions!ASTCodegen).MISSING_THROW_MESSAGE.format("AssertError")
 	), sac);
 }
 
