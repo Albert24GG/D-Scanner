@@ -11,6 +11,7 @@ import std.range.primitives;
 import std.conv : to;
 import std.algorithm.searching : canFind, any, find;
 import dmd.astcodegen;
+import dmd.dsymbol : Visibility;
 
 /**
  * Requires each public function to contain the following ddoc sections
@@ -60,6 +61,16 @@ extern(C++) class ProperlyDocumentedPublicFunctions(AST) : BaseAnalyzerDmd
 	}
 
 
+	override void visit(AST.VisibilityDeclaration visibilityDecl)
+	{
+		const outerVisibility = blockVisibility;
+		blockVisibility = visibilityDecl.visibility.kind;
+		scope (exit)
+			blockVisibility = outerVisibility;
+
+		super.visit(visibilityDecl);
+	}
+
 	override void visit(AST.ThrowStatement t)
 	{
 		AST.NewExp ne = t.exp.isNewExp();
@@ -84,7 +95,10 @@ extern(C++) class ProperlyDocumentedPublicFunctions(AST) : BaseAnalyzerDmd
 		import std.algorithm.iteration : map;
 		import std.array : array;
 
-		if (d.comment is null || d.fbody is null || d.visibility.kind != Visibility.Kind.public_)
+		// without semantic analysis, the visibility is only known from the enclosing VisibilityDeclaration
+		const visibility = d.visibility.kind == Visibility.Kind.undefined ? blockVisibility : d.visibility.kind;
+		const isPublic = visibility == Visibility.Kind.public_;
+		if (d.comment is null || d.fbody is null || !isPublic)
 		{
 			super.visit(d);
 			return;
@@ -322,6 +336,7 @@ extern(C++) class ProperlyDocumentedPublicFunctions(AST) : BaseAnalyzerDmd
 	private enum KEY = "dscanner.performance.enum_array_literal";
 	int nestedFunc;
 	int withinTemplate;
+	Visibility.Kind blockVisibility = Visibility.Kind.public_;
 
 	extern(D) string[] funcParams;
 	extern(D) string[] templateParams;
@@ -971,6 +986,35 @@ void bar8() /+
 		(ProperlyDocumentedPublicFunctions!ASTCodegen).MISSING_THROW_MESSAGE
 			.format("properly_documented_public_functions.AssertError")
 	), sac, true);
+}
+
+unittest
+{
+	StaticAnalysisConfig sac = disabledConfig;
+	sac.properly_documented_public_functions = Check.enabled;
+
+	assertAnalyzerWarnings(q{
+private
+{
+	/++
+	private block
+	+/
+	void hidden(){throw new Exception("bla");}
+}
+
+/++
+private attribute
++/
+private void hiddenToo(){throw new Exception("bla");}
+
+/++
+no semantic analysis
++/
+void bar(){throw new Exception("bla");} /+
+     ^^^ [warn]: %s +/
+}c.format(
+		(ProperlyDocumentedPublicFunctions!ASTCodegen).MISSING_THROW_MESSAGE.format("Exception")
+	), sac);
 }
 
 // https://github.com/dlang-community/D-Scanner/issues/583
