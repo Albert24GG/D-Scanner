@@ -61,6 +61,12 @@ extern(C++) class ProperlyDocumentedPublicFunctions(AST) : BaseAnalyzerDmd
 	}
 
 
+	// without semantic analysis, the visibility is only known from the enclosing VisibilityDeclaration
+	private Visibility.Kind effectiveVisibility(Visibility.Kind own)
+	{
+		return own == Visibility.Kind.undefined ? blockVisibility : own;
+	}
+
 	override void visit(AST.VisibilityDeclaration visibilityDecl)
 	{
 		const outerVisibility = blockVisibility;
@@ -104,9 +110,7 @@ extern(C++) class ProperlyDocumentedPublicFunctions(AST) : BaseAnalyzerDmd
 		import std.algorithm.iteration : map;
 		import std.array : array;
 
-		// without semantic analysis, the visibility is only known from the enclosing VisibilityDeclaration
-		const visibility = d.visibility.kind == Visibility.Kind.undefined ? blockVisibility : d.visibility.kind;
-		const isPublic = visibility == Visibility.Kind.public_;
+		const isPublic = effectiveVisibility(d.visibility.kind) == Visibility.Kind.public_;
 		if (d.comment is null || d.fbody is null || !isPublic)
 		{
 			super.visit(d);
@@ -151,11 +155,12 @@ extern(C++) class ProperlyDocumentedPublicFunctions(AST) : BaseAnalyzerDmd
 
 		// A `template` inside another public `template` declaration will have visibility undefined
 		// Check that as well as it's part of the public template
-		if ((d.visibility.kind != Visibility.Kind.public_)
-			&& !(d.visibility.kind == Visibility.Kind.undefined && withinTemplate))
-				return;
+		const isNested = withinTemplate && d.visibility.kind == Visibility.Kind.undefined;
+		const isPublic = !isNested && effectiveVisibility(d.visibility.kind) == Visibility.Kind.public_;
+		if (!isNested && !isPublic)
+			return;
 
-		if (d.visibility.kind == Visibility.Kind.public_)
+		if (isPublic)
 		{
 			setLastDdocParams(d, to!string(d.comment));
 			withinTemplate = true;
@@ -169,7 +174,7 @@ extern(C++) class ProperlyDocumentedPublicFunctions(AST) : BaseAnalyzerDmd
 
 		super.visit(d);
 
-		if (d.visibility.kind == Visibility.Kind.public_)
+		if (isPublic)
 		{
 			withinTemplate = false;
 			checkDdocParams(d, funcParams, templateParams);
@@ -1039,6 +1044,32 @@ void bar(){throw new Exception("bla");} /+
      ^^^ [warn]: %s +/
 }c.format(
 		(ProperlyDocumentedPublicFunctions!ASTCodegen).MISSING_THROW_MESSAGE.format("Exception")
+	), sac);
+
+	assertAnalyzerWarnings(q{
+/++
+private attribute
++/
+private template Hidden(Bar){}
+
+private:
+/++
+explicitly public in a private block
++/
+public template Shown(Baz){} /+
+                      ^^^ [warn]: %s +/
+}c.format(
+		(ProperlyDocumentedPublicFunctions!ASTCodegen).MISSING_TEMPLATE_PARAMS_MESSAGE.format("Baz")
+	), sac);
+
+	assertAnalyzerWarnings(q{
+/++
+no semantic analysis
++/
+template Foo(Bar){} /+
+             ^^^ [warn]: %s +/
+}c.format(
+		(ProperlyDocumentedPublicFunctions!ASTCodegen).MISSING_TEMPLATE_PARAMS_MESSAGE.format("Bar")
 	), sac);
 }
 
