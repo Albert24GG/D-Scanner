@@ -178,9 +178,17 @@ jobs:
         if: ${{ matrix.build.version != 'min libdparse'}} # Older versions crash with "Invalid UTF..."
         working-directory: phobos
         shell: bash
+        # Warnings exit with 1 and are only reported; a crash prints an uncaught
+        # `...Error@` or `...Exception@` trace on stderr or ends with a signal
         run: |
           for FILE in $(find std -name '*.d');
           do
             echo "$FILE"
-            ../bin/dscanner -S --config=.dscanner.ini "$FILE"
+            STATUS=0
+            ../bin/dscanner -S --config=.dscanner.ini "$FILE" 2> stderr.txt || STATUS=$?
+            cat stderr.txt >&2
+            if [ "$STATUS" -gt 1 ] || grep -qE '^[A-Za-z0-9_.]+(Error|Exception)@' stderr.txt; then
+              echo "D-Scanner crashed on $FILE" >&2
+              exit 1
+            fi
           done
