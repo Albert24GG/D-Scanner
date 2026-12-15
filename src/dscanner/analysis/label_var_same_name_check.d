@@ -49,7 +49,9 @@ extern (C++) class LabelVarNameCheck(AST) : BaseAnalyzerDmd
 	{
 		import dmd.astenums : STC;
 
-		if (!(vd.storage_class & STC.scope_) && !isInLocalFunction)
+		// libdparse never saw manifest constants (`enum x = 1;`) as variables
+		const isManifest = (vd.storage_class & STC.manifest) != 0;
+		if (!(vd.storage_class & STC.scope_) && !isManifest && !isInLocalFunction)
 		{
 			auto thing = Thing(to!string(vd.ident.toChars()), vd.loc.linnum, vd.loc.charnum, false, vd.loc.fileOffset);
 			duplicateCheck(thing, false, conditionalDepth > 0);
@@ -386,6 +388,16 @@ unittest
 {
 	int aa;
 	struct a { int a; }
+}
+
+static if (size_t.sizeof == 4)
+{
+	enum entries = 1;
+}
+
+static if (size_t.sizeof == 8)
+{
+	enum entries = 2;
 }
 
 unittest
