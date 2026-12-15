@@ -120,25 +120,31 @@ extern(C++) class ProperlyDocumentedPublicFunctions(AST) : BaseAnalyzerDmd
 		if (nestedFunc == 1)
 		{
 			thrown.length = 0;
+			// d.parameters is only filled by semantic analysis, the type has them in both cases
+			auto tf = d.type.isTypeFunction();
 			string[] params;
+			if (tf)
+				foreach (_, p; tf.parameterList)
+					if (p.ident !is null)
+						params ~= to!string(p.ident.toString());
 
-			if (d.parameters) foreach (p; *d.parameters)
-				params ~= to!string(p.ident.toString());
-
-			auto comment = setLastDdocParams(d, to!string(d.comment));
+			auto comment = setLastDdocParams(d, ddocText(d.comment));
 			checkDdocParams(d, params, null);
 
-			auto tf = d.type.isTypeFunction();
-			if (tf && tf.next != Type.tvoid && d.comment
-				&& !comment.isDitto && !comment.sections.any!(s => s.name == "Returns"))
-					addErrorMessage(typeBeforeName(source, nameRange(d)[0]),
-								MISSING_RETURNS_KEY, MISSING_RETURNS_MESSAGE);
+			const isMissingReturns = tf && tf.next != Type.tvoid && d.comment
+				&& !comment.isDitto && !comment.sections.any!(s => s.name == "Returns");
+			if (isMissingReturns)
+			{
+				const typeRange = typeBeforeName(source, nameRange(d)[0]);
+				const hasType = typeRange[0] != size_t.max;
+				addErrorMessage(hasType ? typeRange : nameRange(d), MISSING_RETURNS_KEY, MISSING_RETURNS_MESSAGE);
+			}
 		}
 		
 		super.visit(d);
 		if (nestedFunc == 1)
 			foreach (t; thrown)
-				if (!hasThrowSection(to!string(d.comment)))
+				if (!hasThrowSection(ddocText(d.comment)))
 					addErrorMessage(nameRange(d), MISSING_THROW_KEY, MISSING_THROW_MESSAGE.format(t));
 	}
 
@@ -162,7 +168,7 @@ extern(C++) class ProperlyDocumentedPublicFunctions(AST) : BaseAnalyzerDmd
 
 		if (isPublic)
 		{
-			setLastDdocParams(d, to!string(d.comment));
+			setLastDdocParams(d, ddocText(d.comment));
 			withinTemplate = true;
 			funcParams.length = 0;
 			templateParams.length = 0;
@@ -200,7 +206,7 @@ extern(C++) class ProperlyDocumentedPublicFunctions(AST) : BaseAnalyzerDmd
 
         if (AST.FuncDeclaration fd = onemember.isFuncDeclaration())
         {
-			const comment = parseComment(to!string(d.comment), null);
+			const comment = parseComment(ddocText(d.comment), null);
 			const paramSection = comment.sections.find!(s => s.name == "Params");
 			auto tf = fd.type.isTypeFunction();
 
@@ -366,6 +372,27 @@ extern(C++) class ProperlyDocumentedPublicFunctions(AST) : BaseAnalyzerDmd
 		bool[string] params;
 	}
 	Function lastSeenFun;
+}
+
+/// Returns: the text of a dmd doc comment without the indentation shared by its lines, as libddoc expects
+private string ddocText(const(char)* comment)
+{
+	import std.algorithm.comparison : min;
+	import std.algorithm.iteration : filter, fold, map;
+	import std.array : join;
+	import std.string : lineSplitter, strip, stripLeft;
+
+	const text = to!string(comment);
+	const indent = text.lineSplitter
+		.filter!(line => line.strip.length > 0)
+		.map!(line => line.length - line.stripLeft.length)
+		.fold!min(size_t.max);
+	if (indent == 0 || indent == size_t.max)
+		return text;
+
+	return text.lineSplitter
+		.map!(line => line.length < indent ? line.stripLeft : line[indent .. $])
+		.join("\n");
 }
 
 /// Returns: the exception type thrown by an `enforce` callee, or `null` when `callee` is not `enforce`
@@ -1070,6 +1097,56 @@ template Foo(Bar){} /+
              ^^^ [warn]: %s +/
 }c.format(
 		(ProperlyDocumentedPublicFunctions!ASTCodegen).MISSING_TEMPLATE_PARAMS_MESSAGE.format("Bar")
+	), sac);
+}
+
+unittest
+{
+	StaticAnalysisConfig sac = disabledConfig;
+	sac.properly_documented_public_functions = Check.enabled;
+
+	assertAnalyzerWarnings(q{
+/**
+ * Params:
+ *  name = The name.
+ * Returns: true
+ */
+bool stars(string name)
+{
+    return true;
+}
+
+/++
+ + Params:
+ +  name = The name.
+ + Returns: true
+ +/
+bool pluses(string name)
+{
+    return true;
+}
+
+/**
+ * Returns: The value.
+ */
+int value()
+{
+    return 1;
+}
+}c, sac);
+}
+
+unittest
+{
+	StaticAnalysisConfig sac = disabledConfig;
+	sac.properly_documented_public_functions = Check.enabled;
+
+	assertAnalyzerWarnings(q{
+/// Gets it.
+@property get() { return 1; } /+
+          ^^^ [warn]: %s +/
+}c.format(
+		(ProperlyDocumentedPublicFunctions!ASTCodegen).MISSING_RETURNS_MESSAGE
 	), sac);
 }
 
